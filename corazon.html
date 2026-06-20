@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>La Constelación - Viento Cósmico Táctil</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400&family=Playfair+Display:ital,wght=1,600;1,800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html, body {
+            overflow: hidden;
+            background-color: #020006;
+            width: 100%;
+            height: 100%;
+            font-family: 'Montserrat', sans-serif;
+            cursor: pointer;
+            touch-action: none; /* Evita zooms y scrolls molestos en móvil */
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        
+        #instruction {
+            position: absolute;
+            bottom: 40px;
+            width: 100%;
+            text-align: center;
+            color: rgba(220, 240, 255, 0.4);
+            font-size: 10px;
+            pointer-events: none;
+            user-select: none;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            z-index: 10;
+            transition: all 0.6s ease;
+        }
+
+        #labels-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .orbit-phrase {
+            position: absolute;
+            top: 0;
+            left: 0;
+            color: rgba(240, 248, 255, 0.3);
+            font-weight: 300;
+            font-size: 10px;
+            letter-spacing: 2px;
+            white-space: nowrap;
+            will-change: transform, opacity;
+            transition: opacity 0.6s ease;
+        }
+
+        /* --- FRASE MAESTRA --- */
+        #master-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate3d(-50%, -50%, 0) scale(0.75);
+            width: 85%;
+            max-width: 600px;
+            text-align: center;
+            font-family: 'Playfair Display', serif;
+            font-style: italic;
+            font-weight: 800;
+            font-size: 30px;
+            line-height: 1.4;
+            z-index: 100;
+            opacity: 0;
+            pointer-events: none;
+            will-change: transform, opacity;
+            transition: all 0.9s cubic-bezier(0.34, 1.56, 0.64, 1);
+            
+            background: linear-gradient(45deg, #ffffff, #ffb3d1, #ff007f, #ffe680);
+            background-size: 300% 300%;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: glowShift 4s ease infinite;
+            filter: drop-shadow(0 0 25px rgba(255, 20, 147, 0.6));
+        }
+
+        #master-message.assembled {
+            transform: translate3d(-50%, -50%, 0) scale(1);
+            opacity: 1;
+        }
+
+        @keyframes glowShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="instruction">Acaricia el espacio o haz un toque para encenderlo</div>
+    <div id="labels-container"></div>
+    
+    <div id="master-message">
+        "Te amo con mi vida cachetona"
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        const CONFIG = {
+            totalStars: 22000, 
+            phrases: [
+                "Te amo", "Eres mi universo entero", "Contigo el mundo es mejor", 
+                "Eres mi estrella favorita", "Cada día te elijo a ti", "Haces latir mi corazón", 
+                "Mi lugar seguro", "Gracias por existir", "Tú y yo, siempre", "Amor infinito",
+                "Estas en un lugar muy importante en mi corazon mami"
+            ]
+        };
+
+        let scene, camera, renderer, starPoints;
+        let originalPositions, targetPositions;
+        let originalColors, targetColors; 
+        let phrasesData = [];
+        let isAssembled = false;
+
+        // Variables para el Viento Cósmico Táctil
+        let mouse3D = new THREE.Vector3(-999, -999, 0); 
+        let raycaster = new THREE.Raycaster();
+        let mouse2D = new THREE.Vector2(-1, -1);
+        let isMoving = false;
+        let moveTimeout;
+        let startX = 0, startY = 0;
+        let isClickAction = true; // Para diferenciar arrastre de un click limpio
+
+        let windowWidth = window.innerWidth;
+        let windowHeight = window.innerHeight;
+        const clock = new THREE.Clock();
+
+        function createCircularGlow() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32; canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+            const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+            gradient.addColorStop(0.2, 'rgba(235, 245, 255, 0.9)');
+            gradient.addColorStop(0.6, 'rgba(150, 200, 255, 0.3)');
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = gradient; ctx.fillRect(0, 0, 32, 32);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(60, windowWidth / windowHeight, 0.1, 100);
+            camera.position.z = 6.5;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(windowWidth, windowHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            const starGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(CONFIG.totalStars * 3);
+            const colors = new Float32Array(CONFIG.totalStars * 3);
+            
+            originalPositions = new Float32Array(CONFIG.totalStars * 3);
+            targetPositions = new Float32Array(CONFIG.totalStars * 3);
+            
+            originalColors = new Float32Array(CONFIG.totalStars * 3);
+            targetColors = new Float32Array(CONFIG.totalStars * 3);
+
+            const cSpaceBase = new THREE.Color('#e6f2ff'); 
+            const cSpaceVibrant = new THREE.Color('#b3d9ff'); 
+            
+            const cHeartBase = new THREE.Color('#ff007f'); 
+            const cHeartVibrant = new THREE.Color('#ffcc00'); 
+
+            for (let i = 0; i < CONFIG.totalStars; i++) {
+                const i3 = i * 3;
+
+                // Nube Espacial Esférica
+                const radius = 2.2 + Math.random() * 4.0;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos((Math.random() * 2) - 1);
+
+                positions[i3] = radius * Math.sin(phi) * Math.cos(theta);
+                positions[i3+1] = radius * Math.sin(phi) * Math.sin(theta);
+                positions[i3+2] = radius * Math.cos(phi);
+
+                originalPositions[i3] = positions[i3];
+                originalPositions[i3+1] = positions[i3+1];
+                originalPositions[i3+2] = positions[i3+2];
+
+                // Corazón Paramétrico 3D
+                const t = Math.PI * (Math.random() * 2 - 1); 
+                const volumeFactor = Math.pow(Math.random(), 0.6); 
+
+                let hx = 16 * Math.pow(Math.sin(t), 3);
+                let hy = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                let hz = (Math.random() - 0.5) * 11; 
+
+                const heartScale = 0.11;
+                targetPositions[i3]   = hx * heartScale * volumeFactor;
+                targetPositions[i3+1] = hy * heartScale * volumeFactor * 0.95; 
+                targetPositions[i3+2] = hz * heartScale * volumeFactor * 0.5;
+
+                // Colores
+                const mSpaceColor = cSpaceBase.clone().lerp(cSpaceVibrant, Math.random());
+                colors[i3]   = mSpaceColor.r;
+                colors[i3+1] = mSpaceColor.g;
+                colors[i3+2] = mSpaceColor.b;
+
+                originalColors[i3]   = mSpaceColor.r;
+                originalColors[i3+1] = mSpaceColor.g;
+                originalColors[i3+2] = mSpaceColor.b;
+
+                const mHeartColor = cHeartBase.clone().lerp(cHeartVibrant, Math.pow(Math.random(), 2));
+                targetColors[i3]   = mHeartColor.r;
+                targetColors[i3+1] = mHeartColor.g;
+                targetColors[i3+2] = mHeartColor.b;
+            }
+
+            starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const starMat = new THREE.PointsMaterial({
+                size: 0.046,
+                sizeAttenuation: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.95,
+                map: createCircularGlow()
+            });
+
+            starPoints = new THREE.Points(starGeo, starMat);
+            scene.add(starPoints);
+
+            // Frases Satélites
+            const labelsContainer = document.getElementById('labels-container');
+            const totalPhrases = CONFIG.phrases.length;
+
+            CONFIG.phrases.forEach((phrase, i) => {
+                const angle = (i / totalPhrases) * Math.PI * 2;
+                const radius = 2.1 + Math.random() * 0.5;
+                
+                const div = document.createElement('div');
+                div.className = 'orbit-phrase';
+                div.textContent = phrase;
+                labelsContainer.appendChild(div);
+
+                phrasesData.push({
+                    position: new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, (Math.random() - 0.5) * 0.5),
+                    angle: angle,
+                    radius: radius,
+                    speed: 0.04 + Math.random() * 0.03, 
+                    element: div
+                });
+            });
+
+            // --- MANEJO DE EVENTOS TÁCTILES Y MOUSE ---
+            window.addEventListener('pointerdown', onPointerDown);
+            window.addEventListener('pointermove', onPointerMove);
+            window.addEventListener('pointerup', onPointerUp);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // Detecta el inicio del toque
+        function onPointerDown(e) {
+            isClickAction = true;
+            startX = e.clientX;
+            startY = e.clientY;
+            updateMousePosition(e);
+        }
+
+        // Calcula el desplazamiento del dedo/mouse para generar el viento estelar
+        function onPointerMove(e) {
+            updateMousePosition(e);
+            
+            // Si se mueve más de 5 píxeles, asumimos que está "acariciando" la pantalla, no haciendo click
+            if (Math.abs(e.clientX - startX) > 5 || Math.abs(e.clientY - startY) > 5) {
+                isClickAction = false;
+            }
+
+            isMoving = true;
+            clearTimeout(moveTimeout);
+            // El viento se disipa gradualmente si se deja de mover el dedo
+            moveTimeout = setTimeout(() => { isMoving = false; }, 200); 
+        }
+
+        function onPointerUp(e) {
+            // Si fue un toque limpio sin arrastrar, ejecuta la gran transformación
+            if (isClickAction) {
+                triggerBurst();
+            }
+            // Resetear vector del viento al levantar el dedo
+            mouse3D.set(-999, -999, 0);
+            isMoving = false;
+        }
+
+        function updateMousePosition(e) {
+            mouse2D.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse2D.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            
+            // Convertimos la posición 2D de la pantalla a coordenadas 3D del universo
+            raycaster.setFromCamera(mouse2D, camera);
+            const distance = 6.5; // Distancia de la cámara al centro
+            raycaster.ray.at(distance, mouse3D);
+        }
+
+        function triggerBurst() {
+            isAssembled = !isAssembled;
+            
+            const masterMsg = document.getElementById('master-message');
+            const inst = document.getElementById('instruction');
+
+            if (isAssembled) {
+                masterMsg.classList.add('assembled');
+                inst.textContent = "Toca el espacio para enfriar la energía";
+                inst.style.color = "rgba(255, 180, 210, 0.45)";
+            } else {
+                masterMsg.classList.remove('assembled');
+                inst.textContent = "Acaricia el espacio o haz un toque para encenderlo";
+                inst.style.color = "rgba(220, 240, 255, 0.4)";
+            }
+        }
+
+        function updateSimulation(elapsedTime) {
+            const positions = starPoints.geometry.attributes.position.array;
+            const colors = starPoints.geometry.attributes.color.array;
+            
+            const lerpFactor = isAssembled ? 0.08 : 0.035;
+
+            for (let i = 0; i < CONFIG.totalStars; i++) {
+                const i3 = i * 3;
+
+                let targetX = isAssembled ? targetPositions[i3] : originalPositions[i3];
+                let targetY = isAssembled ? targetPositions[i3+1] : originalPositions[i3+1];
+                let targetZ = isAssembled ? targetPositions[i3+2] : originalPositions[i3+2];
+
+                // Movimiento base en modo suelto
+                if (!isAssembled) {
+                    targetX += Math.sin(elapsedTime * 0.15 + originalPositions[i3+1]) * 0.025;
+                    targetY += Math.cos(elapsedTime * 0.15 + originalPositions[i3]) * 0.025;
+                    
+                    // --- CÁLCULO DEL VIENTO CÓSMICO TÁCTIL ---
+                    if (isMoving && mouse3D.x !== -999) {
+                        // Distancia entre esta estrella y el dedo en el espacio 3D
+                        const dx = positions[i3] - mouse3D.x;
+                        const dy = positions[i3+1] - mouse3D.y;
+                        const dist = Math.sqrt(dx * dx + dy * dy);
+                        
+                        // Radio de influencia del dedo
+                        const influenceRadius = 1.3; 
+                        if (dist < influenceRadius) {
+                            // Fuerza inversamente proporcional a la distancia (más cerca = más soplado)
+                            const force = (influenceRadius - dist) / influenceRadius;
+                            const angle = Math.atan2(dy, dx);
+                            
+                            // Empujamos la estrella suavemente hacia afuera del cursor creando la ola
+                            targetX += Math.cos(angle) * force * 0.6;
+                            targetY += Math.sin(angle) * force * 0.6;
+                        }
+                    }
+                }
+
+                // Interpolación física suavizada
+                positions[i3]   += (targetX - positions[i3]) * lerpFactor;
+                positions[i3+1] += (targetY - positions[i3+1]) * lerpFactor;
+                positions[i3+2] += (targetZ - positions[i3+2]) * lerpFactor;
+
+                // Interpolación de Color Burst
+                colors[i3]   += ((isAssembled ? targetColors[i3] : originalColors[i3]) - colors[i3]) * 0.08;
+                colors[i3+1] += ((isAssembled ? targetColors[i3+1] : originalColors[i3+1]) - colors[i3+1]) * 0.08;
+                colors[i3+2] += ((isAssembled ? targetColors[i3+2] : originalColors[i3+2]) - colors[i3+2]) * 0.08;
+            }
+            
+            starPoints.geometry.attributes.position.needsUpdate = true;
+            starPoints.geometry.attributes.color.needsUpdate = true;
+
+            // Renderizar frases orbitantes
+            const tempV = new THREE.Vector3();
+            phrasesData.forEach((data) => {
+                if (isAssembled) {
+                    data.element.style.opacity = '0';
+                } else {
+                    const currentAngle = data.angle + elapsedTime * data.speed;
+                    tempV.set(
+                        Math.cos(currentAngle) * data.radius,
+                        Math.sin(currentAngle) * data.radius + Math.sin(elapsedTime * 0.4 + data.angle) * 0.04,
+                        data.position.z
+                    );
+
+                    tempV.project(camera);
+                    const x = (tempV.x * 0.5 + 0.5) * windowWidth;
+                    const y = (tempV.y * -0.5 + 0.5) * windowHeight;
+
+                    data.element.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+                    data.element.style.opacity = '1';
+                }
+            });
+        }
+
+        function onWindowResize() {
+            windowWidth = window.innerWidth;
+            windowHeight = window.innerHeight;
+            camera.aspect = windowWidth / windowHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(windowWidth, windowHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const elapsedTime = clock.getElapsedTime();
+
+            if (starPoints) {
+                // Rotación global automática
+                starPoints.rotation.y = elapsedTime * 0.04;
+                
+                if (isAssembled) {
+                    const heartbeatTime = elapsedTime * 2.6; 
+                    const pulse = 1.0 + (Math.sin(heartbeatTime) * Math.cos(heartbeatTime * 0.5)) * 0.06;
+                    starPoints.scale.set(pulse, pulse, pulse);
+                    starPoints.material.size = 0.055 + Math.sin(elapsedTime * 5) * 0.003; 
+                } else {
+                    starPoints.scale.set(1, 1, 1);
+                    starPoints.material.size = 0.044;
+                }
+            }
+
+            updateSimulation(elapsedTime);
+
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            init();
+            animate();
+        });
+    </script>
+</body>
+</html>
